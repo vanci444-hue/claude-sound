@@ -2,8 +2,8 @@
 |---|---|
 | Author | Evan |
 | Date | 2026-04-30 |
-| Subject | Shipped as a macOS menu-bar app (.dmg); supports both terminal `claude` and the Claude Desktop client; LaunchAgent keeps the background server alive even after you quit the app |
-| Version | v1.2 |
+| Subject | Shipped as a macOS menu-bar app (.dmg); supports both terminal `claude` and the Claude Desktop client; LaunchAgent keeps the background server alive even after you quit the app; FAQ adds post-reboot troubleshooting |
+| Version | v1.3 |
 
 > English · [中文](./README.md)
 
@@ -140,6 +140,15 @@ A: Three quick checks:
 1. Is the menu-bar "Sound" toggle on?
 2. Click "Preview" in the config panel — any sound? No → check system volume / output device
 3. Using Clash-style proxy? See "Clash Verge users" section above
+
+**Q: No sound after restarting the Mac?**
+A: Most likely the "Sound" master switch was off before the reboot — it doesn't auto-reset on boot. Hooks are sitting in the stash file, waiting for you to flip the switch back on so they get written back into `~/.claude/settings.json`.
+
+1. Run `curl -s http://127.0.0.1:3737/api/sound/status` and check the `enabled` field
+2. If `false` → click the menu-bar icon's "🔇 Sound: Off" to turn it on, or `curl -X POST http://127.0.0.1:3737/api/sound/enable`
+3. **Restart Claude Code / the desktop client** so hooks reload (hooks only load at session start)
+
+If `enabled: true` but still no sound, fall back to the three checks in the question above.
 
 **Q: Will the desktop client actually fire the hook?**
 A: Yes. Stop / PermissionRequest both verified. If you don't hear sound, ⌘+Q the desktop client and reopen (hooks only load at session start).

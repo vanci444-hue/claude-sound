@@ -2,8 +2,8 @@
 |---|---|
 | 作者 | Evan |
 | 日期 | 2026-04-30 |
-| 事项 | 升级为 macOS 菜单栏 App（.dmg）；同时支持终端 `claude` 和 Claude 桌面客户端；LaunchAgent 守护后台服务，App 关掉也响 |
-| 版本 | v1.2 |
+| 事项 | 升级为 macOS 菜单栏 App（.dmg）；同时支持终端 `claude` 和 Claude 桌面客户端；LaunchAgent 守护后台服务，App 关掉也响；FAQ 增补重启后无声音排查 |
+| 版本 | v1.3 |
 
 > [English](./README.en.md) · 中文
 
@@ -140,6 +140,15 @@ A: 三步排查：
 1. 菜单栏「声音」是不是已开启？
 2. 配置面板里点试听有没有声？没声 → 系统音量 / 输出设备问题
 3. 用了 Clash 类代理？看上面 「Clash Verge 用户必读」
+
+**Q: 重启电脑后没声音了？**
+A: 多半是「声音」总开关之前被关了，重启不会自动开回来——hooks 在 stash 文件里躺着，等你打开开关再写回 `~/.claude/settings.json`。
+
+1. 终端跑 `curl -s http://127.0.0.1:3737/api/sound/status` 看 `enabled` 字段
+2. 是 `false` → 菜单栏图标点「🔇 声音：关闭」切到开启，或 `curl -X POST http://127.0.0.1:3737/api/sound/enable`
+3. **重启 Claude Code / 桌面客户端**让 hooks 重新加载（hooks 只在会话启动时读）
+
+如果 `enabled: true` 但还没声音，回到上一题三步排查。
 
 **Q: 桌面客户端发条消息后，hook 真的会触发吗？**
 A: 会。Stop / PermissionRequest 都验证过。如果没响，先 ⌘+Q 完全退出桌面客户端再重新开（hooks 只在新会话生效）。
