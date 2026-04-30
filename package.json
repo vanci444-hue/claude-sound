@@ -1,0 +1,98 @@
+{
+  "name": "claude-sound",
+  "version": "0.2.0",
+  "description": "macOS menu-bar app that plays sound for Claude Code & Claude Desktop hook events. 为 Claude Code 与桌面客户端事件播放提示音的 macOS 菜单栏小工具。",
+  "main": "electron/main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "dev:electron": "electron .",
+    "dist:mac": "electron-builder --mac --arm64 --x64",
+    "dist:zip": "electron-builder --mac zip --arm64 --x64"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "claude-desktop",
+    "hooks",
+    "sound",
+    "notification",
+    "macos",
+    "menubar",
+    "afplay",
+    "anthropic"
+  ],
+  "author": "Evan",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin"
+  ],
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.evan.claude-sound",
+    "productName": "Claude Sound",
+    "copyright": "Copyright © 2026 Evan",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "electron/**/*",
+      "public/**/*",
+      "server.js",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/**/{*.md,*.markdown,LICENSE,license,*.ts,*.map,test,tests,__tests__,docs,doc,example,examples}"
+    ],
+    "extraResources": [
+      {
+        "from": "assets/tray-icon.png",
+        "to": "tray-icon.png"
+      },
+      {
+        "from": "assets/tray-icon@2x.png",
+        "to": "tray-icon@2x.png"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.icns",
+      "target": [
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "extendInfo": {
+        "LSUIElement": 1,
+        "NSHighResolutionCapable": true
+      }
+    },
+    "dmg": {
+      "title": "Claude Sound ${version}",
+      "icon": "assets/icon.icns",
+      "contents": [
+        { "x": 130, "y": 220 },
+        { "x": 410, "y": 220, "type": "link", "path": "/Applications" }
+      ]
+    }
+  }
+}
