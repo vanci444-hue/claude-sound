@@ -35,3 +35,6 @@ yarn-error.log*
 # Claude session context (本地状态快照，不入仓库)
 .claude-context.md
 .claude/
+
+# 文章素材（公众号 / 小红书 / Twitter 配图，不进 GitHub）
+docs/_article/
