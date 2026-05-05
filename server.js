@@ -184,13 +184,20 @@ app.post('/api/sound/enable', async (c) => {
   // stash 空 → 用默认
   if (Object.keys(sounds).length === 0) Object.assign(sounds, DEFAULT_SOUNDS)
 
-  const mode = stash?.mode || 'http'
+  // v0.3.0：默认 command 模式（直连 afplay，不依赖 server）
+  const mode = stash?.mode || 'command'
   settings.hooks = settings.hooks || {}
   for (const [event, sound] of Object.entries(sounds)) {
     settings.hooks[event] = [{ hooks: [buildHookEntry(sound, mode)] }]
   }
   await writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n')
   return c.json({ ok: true, enabled: true })
+})
+
+// v0.3.0：迁移端点。把 http 模式 hooks 改写成 command 模式
+app.post('/api/migrate-to-command', async (c) => {
+  const migrated = await migrateHttpToCommand()
+  return c.json({ ok: true, migrated })
 })
 
 app.post('/api/sound/disable', async (c) => {
@@ -277,8 +284,34 @@ function detectMode(settings) {
     if (t === 'http') return 'http'
     if (t === 'command') return 'command'
   }
-  return 'http'
+  // v0.3.0：未配置时默认 command 模式
+  return 'command'
 }
+
+// v0.3.0：把现有 http 模式 hooks 改写成 command 模式
+// 用于升级时迁移 v0.2.0 用户。返回是否改写过。
+async function migrateHttpToCommand() {
+  const settings = await readSettings()
+  if (!settings.hooks) return false
+  let migrated = false
+  for (const ev of SUPPORTED_EVENTS) {
+    const entry = settings.hooks[ev.key]?.[0]?.hooks?.[0]
+    if (entry?.type === 'http') {
+      const sound = extractHookSound(settings, ev.key)
+      if (sound) {
+        settings.hooks[ev.key] = [{ hooks: [buildHookEntry(sound, 'command')] }]
+        migrated = true
+      }
+    }
+  }
+  if (migrated) {
+    await writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n')
+  }
+  return migrated
+}
+
+// 暴露给 Electron 主进程调用
+export { migrateHttpToCommand }
 
 function extractHookSound(settings, event) {
   const entry = settings?.hooks?.[event]?.[0]?.hooks?.[0]

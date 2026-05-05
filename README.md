@@ -1,9 +1,9 @@
 | 字段 | 内容 |
 |---|---|
 | 作者 | Evan |
-| 日期 | 2026-04-30 |
-| 事项 | 升级为 macOS 菜单栏 App（.dmg）；同时支持终端 `claude` 和 Claude 桌面客户端；LaunchAgent 守护后台服务，App 关掉也响；FAQ 增补重启后无声音排查 |
-| 版本 | v1.3 |
+| 日期 | 2026-05-05 |
+| 事项 | v0.3.0 重大架构升级。声音播放从 HTTP server 中转改为 hooks 直连 `afplay`，App 关闭 / 电脑重启都不再失声。移除 LaunchAgent，删除 Clash Verge 直连规则需求。老用户首次启动 v0.3.0 自动迁移 |
+| 版本 | v1.4 |
 
 > [English](./README.en.md) · 中文
 
@@ -25,6 +25,22 @@ Claude Code / Claude 桌面客户端默认在以下时刻**没有声音**：
 
 本工具通过 Claude Code 的 **hooks 机制**，把这些事件接上 macOS 系统声音或自定义声音。**桌面客户端、终端 `claude` 命令双端通杀**。
 
+## v0.3.0 关键升级
+
+旧版本（v0.2.x）声音走 HTTP 模式：hooks 触发 → 请求本地 server → server 调 `afplay`。这个链路有两个故障窗口：
+
+- App 重启后 server 启动需要 2-5 秒，期间触发的 hook 会静默失败
+- 电脑重启后 server 还没起来就触发 hook，同样失败
+
+v0.3.0 把 hooks 改成 **command 模式**——直接写 `afplay /path/to/sound.aiff` 到 `~/.claude/settings.json`，**完全绕过 server**。`afplay` 是 macOS 内置命令永远在线，App 退出 / 电脑重启都不影响声音播放。
+
+App 的角色变了：从「runtime」变成「纯配置工具」。打开 App 是为了改声音 / 改音量 / 总开关，配置完可以直接退出，声音照响。
+
+如果你从 v0.2.x 升级，第一次启动 v0.3.0 会自动：
+
+- 卸载老版本 LaunchAgent（不再需要）
+- 把 settings.json 里的 http hooks 改写成 command hooks
+
 ## 截图
 
 ![Claude Sound 界面](docs/screenshot.png)
@@ -35,7 +51,7 @@ Claude Code / Claude 桌面客户端默认在以下时刻**没有声音**：
 |---|---|
 | 🍎 **菜单栏小工具** | 不占 Dock，顶部菜单栏一个图标，点开关声音 / 配置 |
 | 🚀 **解压即用** | DMG 拖拽安装，无需 Node.js / 不动终端 |
-| 🛡️ **后台守护** | 自带 LaunchAgent，关 App / 重启电脑 server 都活着 |
+| 💪 **零依赖运行** | hooks 直连 `afplay`，App 关了照样响，重启电脑也照样响 |
 | 🎯 **6 个事件** | `PermissionRequest` / `Notification` / `Stop` / `StopFailure` / `SubagentStop` / `SessionStart` |
 | 🍎 **系统声音** | 自动扫描 `/System/Library/Sounds/`，下拉选 + 试听 |
 | 📁 **自定义声音** | 拖拽上传 `aiff/wav/mp3/m4a/caf`，存到 `~/.claude/sounds/` |
@@ -77,8 +93,11 @@ Claude Code / Claude 桌面客户端默认在以下时刻**没有声音**：
 |---|---|
 | 🔊 / 🔇 **声音：开启 / 关闭** | 一键切换。关闭 = 从 settings.json 摘除 hooks，安静到底 |
 | **打开配置面板…** | 弹出 web UI，调每个事件的声音 / 音量 |
-| ☑ **开机自启（后台服务）** | 默认勾选；取消勾选 = 卸载 LaunchAgent |
-| **退出（彻底关闭）** | 同时卸 LaunchAgent，下次开机不会自启 |
+| **退出** | 关掉菜单栏图标。声音 hooks 不受影响照常播放 |
+
+### 配置完可以直接退出
+
+v0.3.0 hooks 是直连 `afplay` 的 command 模式，App 只是配置工具。改完声音 / 音量后，点「退出」就行——下次想改再开。声音永远在响，跟 App 是不是开着无关。
 
 ### 让配置生效
 
@@ -87,49 +106,23 @@ Claude Code / Claude 桌面客户端默认在以下时刻**没有声音**：
 - **终端 `claude`**：`Ctrl+C` × 2 退出，重新跑
 - **桌面客户端**：⌘+Q 完全退出，重新打开
 
-## 桌面客户端 + Clash Verge / 系统代理用户必读
-
-如果你开着 **Clash Verge / Surge / 系统代理**，桌面客户端的 hook HTTP 请求会经过代理 → **localhost 被代理转发出去 → 502** → 没声音。
-
-### 解决：在代理软件里加 localhost 直连规则
-
-**Clash Verge** 的 profile merge 模板里加：
-
-```yaml
-prepend-rules:
-  - DOMAIN,localhost,DIRECT
-  - DOMAIN-SUFFIX,localhost,DIRECT
-  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR6,::1/128,DIRECT,no-resolve
-```
-
-保存 → 重新激活 profile → 验证：
-
-```bash
-# 经代理打 server，应该 200
-curl -x 127.0.0.1:7897 -X POST 'http://127.0.0.1:3737/api/play-hook?type=system&name=Glass.aiff'
-```
-
-**Surge / ClashX / 别的代理**：思路一样，把 `127.0.0.1` 和 `localhost` 加进直连规则。
-
 ## 数据存储
 
 | 路径 | 用途 |
 |---|---|
 | `~/.claude/settings.json` | hooks 配置（**合并写入**，不覆盖你的其他设置） |
 | `~/.claude/sounds/` | 你上传的自定义声音文件 |
-| `~/Library/LaunchAgents/com.evan.claude-sound.plist` | 后台服务守护 plist |
-| `/tmp/claude-sound.log` / `.err.log` | 后台服务日志 |
+| `~/.claude/sounds/.claude-sound-stash.json` | 总开关「关闭」时备份的 hook 配置 |
+
+> v0.3.0 不再需要 `~/Library/LaunchAgents/com.evan.claude-sound.plist`、`/tmp/claude-sound.log`。从 v0.2.x 升级时会自动清理。
 
 ### 完全卸载
 
-1. 菜单栏图标 → **退出（彻底关闭）**（自动卸 LaunchAgent）
+1. 菜单栏图标 → **退出**
 2. 把 **Claude Sound.app** 从 Applications 拖到废纸篓
 3. 选删干净 ↓
    ```bash
    rm -rf ~/.claude/sounds
-   rm -f ~/Library/LaunchAgents/com.evan.claude-sound.plist
-   rm -f /tmp/claude-sound.log /tmp/claude-sound.err.log
    # 手动从 ~/.claude/settings.json 删除 hooks 下相关事件键
    ```
 
@@ -139,16 +132,13 @@ curl -x 127.0.0.1:7897 -X POST 'http://127.0.0.1:3737/api/play-hook?type=system&
 A: 三步排查：
 1. 菜单栏「声音」是不是已开启？
 2. 配置面板里点试听有没有声？没声 → 系统音量 / 输出设备问题
-3. 用了 Clash 类代理？看上面 「Clash Verge 用户必读」
+3. 终端跑 `afplay /System/Library/Sounds/Glass.aiff`，能响则确认是 hook 没触发；不能响则是系统层面问题
 
-**Q: 重启电脑后没声音了？**
-A: 多半是「声音」总开关之前被关了，重启不会自动开回来——hooks 在 stash 文件里躺着，等你打开开关再写回 `~/.claude/settings.json`。
+**Q: 我从 v0.2.x 升级，需要做什么？**
+A: 不用做任何事。第一次启动 v0.3.0 会自动卸老 LaunchAgent + 把 http hooks 改写成 command hooks。打开 App 看一眼，菜单栏图标在了，配置还在了，就 OK 了。
 
-1. 终端跑 `curl -s http://127.0.0.1:3737/api/sound/status` 看 `enabled` 字段
-2. 是 `false` → 菜单栏图标点「🔇 声音：关闭」切到开启，或 `curl -X POST http://127.0.0.1:3737/api/sound/enable`
-3. **重启 Claude Code / 桌面客户端**让 hooks 重新加载（hooks 只在会话启动时读）
-
-如果 `enabled: true` 但还没声音，回到上一题三步排查。
+**Q: 重启电脑 / 重启 App 后还会失声吗？**
+A: 不会。v0.3.0 hooks 直接调 `afplay`（macOS 系统命令），不依赖任何后台进程。这正是这一版升级的核心。
 
 **Q: 桌面客户端发条消息后，hook 真的会触发吗？**
 A: 会。Stop / PermissionRequest 都验证过。如果没响，先 ⌘+Q 完全退出桌面客户端再重新开（hooks 只在新会话生效）。
@@ -163,7 +153,10 @@ A: 当前不行，依赖 macOS 的 `afplay`。Linux 可改用 `paplay`/`aplay`�
 A: 不会。本工具只读写 hooks 下 6 个特定事件键，其他设置原样保留。
 
 **Q: 端口 3737 被占用怎么办？**
-A: 卸 LaunchAgent + 设环境变量 `PORT=3838` 重新打开 App。下个版本会自动避让。
+A: 先看是不是另一个 Claude Sound 实例在跑（`lsof -i:3737`）。是的话退掉。不是的话设环境变量 `PORT=3838` 重新打开 App。注意 v0.3.0 的 server 仅服务于配置面板 UI，端口被占只影响打开配置，不影响声音播放。
+
+**Q: 我用 Clash Verge / 系统代理，需要加直连规则吗？**
+A: v0.3.0 不需要。v0.2.x 那个 Clash Verge 必读问题已经从根上消失——hooks 不再走 HTTP，没有 localhost 请求被代理拦截的可能。
 
 ## 从源码构建（开发者）
 
@@ -177,9 +170,11 @@ npm run dist:mac            # 出 .dmg 和 .zip 到 dist/
 
 ## 路线图
 
-- [x] macOS 菜单栏 App，DMG 一键安装（v1.2）
-- [x] LaunchAgent 后台守护 + 开机自启（v1.2）
-- [x] 总开关：一键开 / 关声音（v1.2）
+- [x] macOS 菜单栏 App，DMG 一键安装（v0.2.0）
+- [x] LaunchAgent 后台守护 + 开机自启（v0.2.0）
+- [x] 总开关：一键开 / 关声音（v0.2.0）
+- [x] command 模式直连 afplay，告别 server 依赖（v0.3.0）
+- [x] 老版本自动迁移（v0.3.0）
 - [ ] 苹果开发者签名 + 公证（解决 Gatekeeper 警告）
 - [ ] Linux 支持（`paplay`）
 - [ ] 自动避让被占用端口

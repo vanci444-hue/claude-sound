@@ -1,6 +1,6 @@
 {
   "name": "claude-sound",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "macOS menu-bar app that plays sound for Claude Code & Claude Desktop hook events. 为 Claude Code 与桌面客户端事件播放提示音的 macOS 菜单栏小工具。",
   "main": "electron/main.js",
   "type": "module",

@@ -1,12 +1,17 @@
 // Claude Sound — Electron 菜单栏小工具入口
 //
-// 设计要点：
+// v0.3.0 架构变更：
+//  - hooks 改用 command 模式（直接 afplay <path>），不再走 HTTP server 中转
+//  - 移除 LaunchAgent：sound 播放与 App / 后台进程完全解耦，App 可随时退出
+//  - 升级时自动卸载老版本 LaunchAgent + 把老 http hooks 迁移到 command
+//  - Hono server 仅服务 GUI（试听 / 上传 / 配置），App 关闭即结束
+//
+// 启动行为：
 //  1. 单实例锁：第二次启动 → 第一次启动收到 second-instance 事件 → 打开配置窗口
-//  2. LSUIElement=1（在 build.mac.extendInfo 里设）→ 不显示 Dock 图标，纯菜单栏 App
-//  3. 启动时尝试启动内置 Hono server（端口 3737）；端口已被占（LaunchAgent 已经在跑）则跳过
-//  4. 第一次启动自动安装 LaunchAgent（开机自启 + 崩溃重启）；用户可在菜单里手动卸载
-//  5. argv 含 --background 时（LaunchAgent 调起）：不弹配置窗口
-//  6. 关 App ≠ 关 server：LaunchAgent 守着 server 进程，重启电脑也响
+//  2. LSUIElement=1 → 不显示 Dock 图标，纯菜单栏 App
+//  3. 启动 Hono server（端口 3737）
+//  4. 升级清理：卸老 LaunchAgent + 迁移老 http hooks 到 command
+//  5. argv 含 --background 时（兼容老 LaunchAgent 调用残留）：不弹配置窗口
 
 import { app, Tray, Menu, BrowserWindow, nativeImage, dialog, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +19,7 @@ import { dirname, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import * as net from 'node:net'
 
-import { installLaunchAgent, uninstallLaunchAgent, isLaunchAgentInstalled } from './launch-agent.js'
+import { uninstallLaunchAgent, isLaunchAgentInstalled } from './launch-agent.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = join(__dirname, '..')
@@ -34,27 +39,21 @@ if (!gotLock) {
 // ---------- 状态 ----------
 let tray = null
 let configWindow = null
-let serverStarted = false
 
 // ---------- 启动流程 ----------
 app.whenReady().then(async () => {
-  // 1. 端口若空则启动内置 server；被占则当作已有 server 在跑
+  // 1. 启动内置 server（端口被占则跳过 —— 兼容多实例边界情况）
   const portInUse = await isPortInUse(SERVER_PORT)
   if (!portInUse) {
     await import(join(PROJECT_ROOT, 'server.js')) // 顶层 await 自启
-    serverStarted = true
   }
 
   // 2. 等 server ready
   await waitForServer(SERVER_URL, 5000)
 
-  // 3. 第一次启动自动装 LaunchAgent（仅 packaged 版本，开发模式不装）
-  if (app.isPackaged && !isLaunchAgentInstalled()) {
-    try {
-      installLaunchAgent({ exePath: app.getPath('exe') })
-    } catch (e) {
-      console.error('[claude-sound] install launch agent failed:', e)
-    }
+  // 3. v0.3.0 升级清理（仅 packaged 版本）
+  if (app.isPackaged) {
+    await runUpgradeMigration()
   }
 
   // 4. 建 Tray
@@ -64,23 +63,44 @@ app.whenReady().then(async () => {
   if (!isBackground) openConfigWindow()
 })
 
+// v0.3.0：升级时一次性清理 + 迁移
+async function runUpgradeMigration() {
+  // 4a. 老版本 LaunchAgent 不再需要，主动卸载
+  try {
+    if (isLaunchAgentInstalled()) {
+      uninstallLaunchAgent()
+      console.log('[claude-sound] uninstalled legacy LaunchAgent (v0.3.0 no longer needs it)')
+    }
+  } catch (e) {
+    console.error('[claude-sound] uninstall legacy LaunchAgent failed:', e)
+  }
+
+  // 4b. 把老 http hooks 改写成 command hooks
+  try {
+    const r = await fetch(`${SERVER_URL}/api/migrate-to-command`, { method: 'POST' })
+    const j = await r.json()
+    if (j.migrated) {
+      console.log('[claude-sound] migrated http hooks to command mode')
+    }
+  } catch (e) {
+    console.error('[claude-sound] migrate hooks failed:', e)
+  }
+}
+
 // ---------- 第二次启动 → 弹窗 ----------
 app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
   if (additionalData?.openConfigWindow !== false) openConfigWindow()
 })
 
-// 全程不退出：菜单栏 App 没有窗口也得活着
+// 全程不退出：菜单栏 App 没有窗口也得活着（直到用户主动 quit）
 app.on('window-all-closed', (e) => {
   e.preventDefault()
 })
 
 // ---------- Tray ----------
 function buildTray() {
-  // electron-builder 把 tray-icon.png 放进 process.resourcesPath
   const trayIconPath = resolveTrayIconPath()
   const image = nativeImage.createFromPath(trayIconPath).resize({ width: 18, height: 18 })
-  // template image：让 macOS 自动适配 dark/light（彩色图标用这个会变灰，先关掉）
-  // image.setTemplateImage(true)
   tray = new Tray(image)
   tray.setToolTip('Claude Sound')
   refreshTrayMenu()
@@ -88,7 +108,6 @@ function buildTray() {
 
 async function refreshTrayMenu() {
   const enabled = await fetchSoundStatus()
-  const launchAgentOn = isLaunchAgentInstalled()
 
   const menu = Menu.buildFromTemplate([
     {
@@ -101,27 +120,8 @@ async function refreshTrayMenu() {
     { type: 'separator' },
     { label: '打开配置面板…', click: openConfigWindow },
     { type: 'separator' },
-    {
-      label: app.isPackaged ? '开机自启（后台服务）' : '开机自启（仅打包版可用）',
-      type: 'checkbox',
-      checked: launchAgentOn,
-      enabled: app.isPackaged,
-      click: async (item) => {
-        try {
-          if (item.checked) {
-            installLaunchAgent({ exePath: app.getPath('exe') })
-          } else {
-            uninstallLaunchAgent()
-          }
-        } catch (e) {
-          dialog.showErrorBox('Claude Sound', `操作失败：${e.message}`)
-        }
-        refreshTrayMenu()
-      },
-    },
-    { type: 'separator' },
-    { label: '关于 Claude Sound', click: () => shell.openExternal('https://github.com/vanci444/claude-sound') },
-    { label: '退出（彻底关闭）', click: () => quitEverything() },
+    { label: '关于 Claude Sound', click: () => shell.openExternal('https://github.com/vanci444-hue/claude-sound') },
+    { label: '退出', click: () => quitApp() },
   ])
   tray.setContextMenu(menu)
 }
@@ -174,23 +174,14 @@ function openConfigWindow() {
 }
 
 // ---------- 退出 ----------
-function quitEverything() {
-  // 用户主动退出 = 同时卸 LaunchAgent，否则马上又被拉起
-  if (app.isPackaged) {
-    try {
-      if (isLaunchAgentInstalled()) uninstallLaunchAgent()
-    } catch (e) {
-      console.error('[claude-sound] uninstall on quit failed:', e)
-    }
-  }
+function quitApp() {
+  // v0.3.0：声音 hooks 跟 App 完全解耦，退出 App 不影响声音
   if (tray) tray.destroy()
   app.exit(0)
 }
 
 // ---------- 工具 ----------
 function resolveTrayIconPath() {
-  // 打包后 → process.resourcesPath/tray-icon.png
-  // 开发时 → assets/tray-icon.png
   const candidates = [
     join(process.resourcesPath || '', 'tray-icon.png'),
     join(PROJECT_ROOT, 'assets', 'tray-icon.png'),

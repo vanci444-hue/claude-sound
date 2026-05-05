@@ -1,9 +1,9 @@
 | Field | Value |
 |---|---|
 | Author | Evan |
-| Date | 2026-04-30 |
-| Subject | Shipped as a macOS menu-bar app (.dmg); supports both terminal `claude` and the Claude Desktop client; LaunchAgent keeps the background server alive even after you quit the app; FAQ adds post-reboot troubleshooting |
-| Version | v1.3 |
+| Date | 2026-05-05 |
+| Subject | v0.3.0 major architecture upgrade. Sound playback moves from HTTP-server-relay to direct `afplay` via hooks; no more silence after app/computer restart. LaunchAgent removed; Clash Verge direct-rules requirement gone. v0.2.x users get auto-migrated on first launch |
+| Version | v1.4 |
 
 > English · [中文](./README.md)
 
@@ -25,6 +25,22 @@ Claude Code / Claude Desktop is **silent by default** at these moments:
 
 This tool wires those events to macOS system sounds (or your custom sounds) via Claude Code's **hooks** mechanism. **Works for both the desktop client and the terminal `claude` command.**
 
+## What v0.3.0 changes
+
+Older versions (v0.2.x) routed sound through HTTP: hook fires → request to local server → server spawns `afplay`. That chain has two failure windows:
+
+- After app restart, the server takes 2-5s to come up; hooks fired during that gap silently fail
+- After a Mac reboot, hooks fired before the server starts also silently fail
+
+v0.3.0 switches hooks to **command mode** — it writes `afplay /path/to/sound.aiff` directly into `~/.claude/settings.json`, **bypassing the server entirely**. `afplay` is a macOS built-in that's always available, so app exit / Mac reboot can no longer silence you.
+
+The app's role changes too: from "runtime" to "pure config tool". Open it to change sounds / volume / master toggle, then quit — the sound keeps working regardless of whether the app is running.
+
+If you're upgrading from v0.2.x, the first v0.3.0 launch will automatically:
+
+- Uninstall the old LaunchAgent (no longer needed)
+- Rewrite http-mode hooks in your settings.json to command-mode
+
 ## Screenshot
 
 ![Claude Sound UI](docs/screenshot.png)
@@ -35,7 +51,7 @@ This tool wires those events to macOS system sounds (or your custom sounds) via 
 |---|---|
 | 🍎 **Menu-bar utility** | No Dock icon; one icon in the top bar — toggle sound / open config |
 | 🚀 **Drop-in install** | DMG drag-and-drop, no Node.js required |
-| 🛡️ **Background daemon** | Built-in LaunchAgent keeps the server running even after you quit the app or restart the Mac |
+| 💪 **Zero-dependency runtime** | Hooks call `afplay` directly. Quit the app, reboot the Mac — sound still plays |
 | 🎯 **6 events** | `PermissionRequest` / `Notification` / `Stop` / `StopFailure` / `SubagentStop` / `SessionStart` |
 | 🍎 **System sounds** | Auto-scans `/System/Library/Sounds/`, dropdown + preview |
 | 📁 **Custom sounds** | Drag-and-drop upload of `aiff/wav/mp3/m4a/caf` to `~/.claude/sounds/` |
@@ -77,8 +93,11 @@ Click the menu-bar icon →
 |---|---|
 | 🔊 / 🔇 **Sound: On / Off** | One-tap toggle. Off = removes hooks from settings.json (truly silent) |
 | **Open Config Panel…** | Opens the web UI to pick sounds / volumes per event |
-| ☑ **Launch at login (background service)** | Checked by default; uncheck = remove LaunchAgent |
-| **Quit (full shutdown)** | Also unloads LaunchAgent so it won't auto-launch on next boot |
+| **Quit** | Closes the menu-bar icon. Sound hooks keep firing regardless |
+
+### Quit anytime, sound keeps working
+
+In v0.3.0 hooks call `afplay` directly via command mode — the app is just a config tool. Once you've picked sounds / volumes, hit Quit. Sound will keep playing whether or not the app is running.
 
 ### Apply config
 
@@ -87,49 +106,23 @@ Click the menu-bar icon →
 - **Terminal `claude`**: `Ctrl+C` × 2 to quit, restart
 - **Desktop client**: ⌘+Q to fully quit, reopen
 
-## Required reading: Clash Verge / system proxy users
-
-If you have **Clash Verge / Surge / system proxy** turned on, the desktop client's hook HTTP requests get routed through the proxy → **localhost gets forwarded out → 502** → no sound.
-
-### Fix: add localhost-direct rules to your proxy
-
-For **Clash Verge**, add to your profile's merge template:
-
-```yaml
-prepend-rules:
-  - DOMAIN,localhost,DIRECT
-  - DOMAIN-SUFFIX,localhost,DIRECT
-  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR6,::1/128,DIRECT,no-resolve
-```
-
-Save → re-activate the profile → verify:
-
-```bash
-# Should return 200
-curl -x 127.0.0.1:7897 -X POST 'http://127.0.0.1:3737/api/play-hook?type=system&name=Glass.aiff'
-```
-
-**Surge / ClashX / other proxies**: same idea — add `127.0.0.1` and `localhost` to direct-rules.
-
 ## Data locations
 
 | Path | Purpose |
 |---|---|
 | `~/.claude/settings.json` | Hook config (**merged**, won't overwrite your other settings) |
 | `~/.claude/sounds/` | Your uploaded custom sounds |
-| `~/Library/LaunchAgents/com.evan.claude-sound.plist` | Background daemon plist |
-| `/tmp/claude-sound.log` / `.err.log` | Background server logs |
+| `~/.claude/sounds/.claude-sound-stash.json` | Backup of hook config when master toggle is off |
+
+> v0.3.0 no longer needs `~/Library/LaunchAgents/com.evan.claude-sound.plist` or `/tmp/claude-sound.log`. They get cleaned up automatically when you upgrade from v0.2.x.
 
 ### Full uninstall
 
-1. Menu-bar icon → **Quit (full shutdown)** (auto-unloads LaunchAgent)
+1. Menu-bar icon → **Quit**
 2. Drag **Claude Sound.app** from Applications to Trash
 3. Optional clean-up:
    ```bash
    rm -rf ~/.claude/sounds
-   rm -f ~/Library/LaunchAgents/com.evan.claude-sound.plist
-   rm -f /tmp/claude-sound.log /tmp/claude-sound.err.log
    # Manually remove the relevant event keys under "hooks" in ~/.claude/settings.json
    ```
 
@@ -139,18 +132,15 @@ curl -x 127.0.0.1:7897 -X POST 'http://127.0.0.1:3737/api/play-hook?type=system&
 A: Three quick checks:
 1. Is the menu-bar "Sound" toggle on?
 2. Click "Preview" in the config panel — any sound? No → check system volume / output device
-3. Using Clash-style proxy? See "Clash Verge users" section above
+3. Run `afplay /System/Library/Sounds/Glass.aiff` in a terminal. Plays = the hook isn't firing; doesn't play = system-level issue
 
-**Q: No sound after restarting the Mac?**
-A: Most likely the "Sound" master switch was off before the reboot — it doesn't auto-reset on boot. Hooks are sitting in the stash file, waiting for you to flip the switch back on so they get written back into `~/.claude/settings.json`.
+**Q: I'm upgrading from v0.2.x — anything I need to do?**
+A: Nothing. The first v0.3.0 launch automatically uninstalls the old LaunchAgent and rewrites http hooks to command hooks. Open the app, see the menu-bar icon, see your config preserved — done.
 
-1. Run `curl -s http://127.0.0.1:3737/api/sound/status` and check the `enabled` field
-2. If `false` → click the menu-bar icon's "🔇 Sound: Off" to turn it on, or `curl -X POST http://127.0.0.1:3737/api/sound/enable`
-3. **Restart Claude Code / the desktop client** so hooks reload (hooks only load at session start)
+**Q: Will rebooting the Mac / restarting the app silence me again?**
+A: No. v0.3.0 hooks call `afplay` (a macOS built-in) directly with no background-process dependency. That's the whole point of this release.
 
-If `enabled: true` but still no sound, fall back to the three checks in the question above.
-
-**Q: Will the desktop client actually fire the hook?**
+**Q: Does the desktop client actually fire the hook?**
 A: Yes. Stop / PermissionRequest both verified. If you don't hear sound, ⌘+Q the desktop client and reopen (hooks only load at session start).
 
 **Q: "Unsigned developer" Gatekeeper warning?**
@@ -163,7 +153,10 @@ A: Not yet — relies on macOS `afplay`. Linux could use `paplay`/`aplay`. PRs w
 A: No. We only read/write the 6 specific event keys under `hooks`; everything else stays untouched.
 
 **Q: Port 3737 already in use?**
-A: Uninstall LaunchAgent + set `PORT=3838` env var, then reopen the app. Auto-port-pick is on the roadmap.
+A: First check whether another Claude Sound instance is running (`lsof -i:3737`); if so, quit it. Otherwise set `PORT=3838` env var and reopen. Note that v0.3.0's server only powers the config UI; a port collision only blocks opening the config panel — sound playback is unaffected.
+
+**Q: I use Clash Verge / a system proxy. Do I still need direct-rules?**
+A: Not in v0.3.0. The Clash Verge required-reading section in v0.2.x is gone — hooks no longer use HTTP, so there's no localhost request for the proxy to intercept.
 
 ## Build from source
 
@@ -177,9 +170,11 @@ npm run dist:mac            # builds .dmg and .zip into dist/
 
 ## Roadmap
 
-- [x] macOS menu-bar app with DMG one-click install (v1.2)
-- [x] LaunchAgent background daemon + launch-at-login (v1.2)
-- [x] Master toggle: turn sound on/off in one click (v1.2)
+- [x] macOS menu-bar app with DMG one-click install (v0.2.0)
+- [x] LaunchAgent background daemon + launch-at-login (v0.2.0)
+- [x] Master toggle: turn sound on/off in one click (v0.2.0)
+- [x] Command-mode hooks call afplay directly, no server dependency (v0.3.0)
+- [x] Auto-migration for v0.2.x users (v0.3.0)
 - [ ] Apple developer signing + notarization (kill Gatekeeper warning)
 - [ ] Linux support (`paplay`)
 - [ ] Auto-pick free port if 3737 is taken
